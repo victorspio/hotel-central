@@ -17,10 +17,6 @@
     "backend/node_modules/@prisma/client/**"
   ]
 
-[functions."api"]
-  timeout = 26
-  memory = 1024
-
 # API requests route to the serverless backend function
 [[redirects]]
   from = "/api/*"
