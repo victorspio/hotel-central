@@ -14,15 +14,21 @@ import toast from 'react-hot-toast'
 const statusColorMap = { ATIVA: 'green', FINALIZADA: 'blue', CANCELADA: 'red' }
 const statusLabelMap = { ATIVA: 'Ativa', FINALIZADA: 'Finalizada', CANCELADA: 'Cancelada' }
 
+const CACHE_KEY = 'hotel_cache_hospedagens'
+
 export default function HospedagensPage() {
   const navigate = useNavigate()
-  const [list, setList] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [list, setList] = useState(() => {
+    try { const c = sessionStorage.getItem(CACHE_KEY); return c ? JSON.parse(c).data : [] } catch { return [] }
+  })
+  const [loading, setLoading] = useState(() => !sessionStorage.getItem(CACHE_KEY))
   const [filters, setFilters] = useState({ status: '', dataInicio: '', dataFim: '' })
-  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 })
+  const [pagination, setPagination] = useState(() => {
+    try { const c = sessionStorage.getItem(CACHE_KEY); return c ? JSON.parse(c).pagination : { page: 1, limit: 15, total: 0, totalPages: 1 } } catch { return { page: 1, limit: 15, total: 0, totalPages: 1 } }
+  })
 
-  const fetchList = useCallback(async (page = 1) => {
-    setLoading(true)
+  const fetchList = useCallback(async (page = 1, isBackground = false) => {
+    if (!isBackground) setLoading(true)
     try {
       const params = { page, limit: 15, orderBy: 'dataEntrada', order: 'desc' }
       if (filters.status) params.status = filters.status
@@ -30,13 +36,19 @@ export default function HospedagensPage() {
       if (filters.dataFim) params.dataFim = filters.dataFim
       const res = await hospedagensApi.list(params)
       const d = res.data
-      setList(d.data || d.hospedagens || [])
-      setPagination({
+      const newList = d.data || d.hospedagens || []
+      const newPag = {
         page: d.page || d.pagination?.page || page,
         limit: d.limit || d.pagination?.limit || 15,
         total: d.total ?? d.pagination?.total ?? 0,
         totalPages: d.totalPages || d.pagination?.totalPages || 1
-      })
+      }
+      setList(newList)
+      setPagination(newPag)
+      // Only cache when no filters applied (page 1 default view)
+      if (!filters.status && !filters.dataInicio && !filters.dataFim && page === 1) {
+        try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ data: newList, pagination: newPag })) } catch {}
+      }
     } catch {
       toast.error('Erro ao carregar hospedagens.')
     } finally {
@@ -44,7 +56,10 @@ export default function HospedagensPage() {
     }
   }, [filters])
 
-  useEffect(() => { fetchList(1) }, [filters])
+  useEffect(() => {
+    const hasCache = !!sessionStorage.getItem(CACHE_KEY)
+    fetchList(1, hasCache && !filters.status && !filters.dataInicio && !filters.dataFim)
+  }, [filters])
 
   const handlePrintComprovante = async (e, row) => {
     e.stopPropagation()

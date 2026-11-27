@@ -128,10 +128,6 @@ const excluir = async (req, res, next) => {
     const lancamento = await prisma.lancamentoFinanceiro.findUnique({ where: { id: Number(id) } });
     if (!lancamento) return res.status(404).json({ error: 'Lançamento não encontrado' });
 
-    if (lancamento.hospedagemId) {
-      return res.status(409).json({ error: 'Não é possível excluir lançamentos vinculados a hospedagens' });
-    }
-
     await prisma.lancamentoFinanceiro.delete({ where: { id: Number(id) } });
 
     res.json({ message: 'Lançamento excluído com sucesso' });

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Search, User, BedDouble, Calendar, ChevronRight, Check } from 'lucide-react'
 import { clientes as clientesApi, quartos as quartosApi, hospedagens as hospedagensApi } from '../services/api'
 import { tarifasService } from '../services/tarifas'
-import { formatCurrency, formatDate, formatCPF, formatPhone } from '../utils/formatters'
+import { formatCurrency, formatDate, formatCPF, formatPhone, calcDias } from '../utils/formatters'
 import Button from '../components/ui/Button'
 import Input from '../components/ui/Input'
 import { Textarea } from '../components/ui/Input'
@@ -139,10 +139,7 @@ export default function NovaHospedagemPage() {
   const estimatedDias = (() => {
     if (tipoAcomodacao === 'ESQUEMA') return 1
     if (!form.dataEntrada || !form.previsaoSaida) return 0
-    const a = new Date(form.dataEntrada)
-    const b = new Date(form.previsaoSaida)
-    const d = Math.round((b - a) / 86400000)
-    return d > 0 ? d : 1
+    return calcDias(form.dataEntrada, form.previsaoSaida)
   })()
 
   const selectedPredio = selectedQuarto?.predio || 'CENTRAL'

@@ -1,7 +1,7 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { format } from 'date-fns'
-import { formatCurrency, formatDate } from './formatters'
+import { formatCurrency, formatDate, calcDias } from './formatters'
 import toast from 'react-hot-toast'
 
 let cachedLogo = null
@@ -41,9 +41,7 @@ export async function gerarComprovanteHospedagem(hosp, options = {}) {
 
     // Calculations
     const consumos = hosp.consumosExtras || hosp.consumos || []
-    const dias = options.dias || hosp._diasProvisorio || Math.max(1, Math.round(
-      (new Date(hosp.dataSaida || hosp.previsaoSaida) - new Date(hosp.dataEntrada)) / 86400000
-    ))
+    const dias = options.dias || hosp._diasProvisorio || calcDias(hosp.dataEntrada, hosp.dataSaida || hosp.previsaoSaida) || 1
     const numHospedes = hosp.numHospedes || 1
     const valorPorPessoa = options.valorPorPessoa || hosp._valorPorPessoa || (hosp.quarto?.valorDiaria ? hosp.quarto.valorDiaria / numHospedes : 0)
     const valorDiaria = options.valorDiaria || hosp._valorDiaria || (valorPorPessoa * numHospedes)

@@ -55,34 +55,46 @@ function StatCard({ title, value, colorClass }) {
   )
 }
 
+const FINANCEIRO_CACHE_KEY = 'hotel_cache_lancamentos'
+
 export default function FinanceiroPage() {
   const [tab, setTab] = useState(0)
 
   // ── Lancamentos tab ──────────────────────────────────────────────────────
-  const [lancamentos, setLancamentos] = useState([])
-  const [loadingLanc, setLoadingLanc] = useState(true)
+  const [lancamentos, setLancamentos] = useState(() => {
+    try { const c = sessionStorage.getItem(FINANCEIRO_CACHE_KEY); return c ? JSON.parse(c).data : [] } catch { return [] }
+  })
+  const [loadingLanc, setLoadingLanc] = useState(() => !sessionStorage.getItem(FINANCEIRO_CACHE_KEY))
   const [filtersLanc, setFiltersLanc] = useState({ tipo: '', categoria: '', status: '', dataInicio: '', dataFim: '', formaPagamento: '' })
-  const [paginationLanc, setPaginationLanc] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 })
+  const [paginationLanc, setPaginationLanc] = useState(() => {
+    try { const c = sessionStorage.getItem(FINANCEIRO_CACHE_KEY); return c ? JSON.parse(c).pagination : { page: 1, limit: 15, total: 0, totalPages: 1 } } catch { return { page: 1, limit: 15, total: 0, totalPages: 1 } }
+  })
   const [lancModal, setLancModal] = useState(false)
   const [deleteModal, setDeleteModal] = useState(null)
   const [editLanc, setEditLanc] = useState(null)
   const [lancForm, setLancForm] = useState(emptyLancamento)
   const [savingLanc, setSavingLanc] = useState(false)
 
-  const fetchLancamentos = useCallback(async (page = 1) => {
-    setLoadingLanc(true)
+  const fetchLancamentos = useCallback(async (page = 1, isBackground = false) => {
+    if (!isBackground) setLoadingLanc(true)
     try {
       const params = { page, limit: 15, orderBy: 'data', order: 'desc' }
       Object.entries(filtersLanc).forEach(([k, v]) => { if (v) params[k] = v })
       const res = await financeiroApi.listLancamentos(params)
       const d = res.data
-      setLancamentos(d.data || d.lancamentos || [])
-      setPaginationLanc({
+      const newList = d.data || d.lancamentos || []
+      const newPag = {
         page: d.page || d.pagination?.page || page,
         limit: d.limit || d.pagination?.limit || 15,
         total: d.total ?? d.pagination?.total ?? 0,
         totalPages: d.totalPages || d.pagination?.totalPages || 1
-      })
+      }
+      setLancamentos(newList)
+      setPaginationLanc(newPag)
+      const noFilters = Object.values(filtersLanc).every(v => !v)
+      if (noFilters && page === 1) {
+        try { sessionStorage.setItem(FINANCEIRO_CACHE_KEY, JSON.stringify({ data: newList, pagination: newPag })) } catch {}
+      }
     } catch {
       toast.error('Erro ao carregar lançamentos.')
     } finally {
@@ -90,7 +102,13 @@ export default function FinanceiroPage() {
     }
   }, [filtersLanc])
 
-  useEffect(() => { if (tab === 0) fetchLancamentos(1) }, [filtersLanc, tab])
+  useEffect(() => {
+    if (tab === 0) {
+      const hasCache = !!sessionStorage.getItem(FINANCEIRO_CACHE_KEY)
+      const noFilters = Object.values(filtersLanc).every(v => !v)
+      fetchLancamentos(1, hasCache && noFilters)
+    }
+  }, [filtersLanc, tab])
 
   const openCreate = () => { setEditLanc(null); setLancForm(emptyLancamento); setLancModal(true) }
   const openEdit = (l) => {
@@ -120,7 +138,7 @@ export default function FinanceiroPage() {
       setLancModal(false)
       fetchLancamentos(paginationLanc.page)
     } catch (err) {
-      toast.error(err?.response?.data?.message || 'Erro ao salvar.')
+      toast.error(err?.response?.data?.error || err?.response?.data?.message || 'Erro ao salvar.')
     } finally {
       setSavingLanc(false)
     }
@@ -133,8 +151,8 @@ export default function FinanceiroPage() {
       toast.success('Lançamento excluído.')
       setDeleteModal(null)
       fetchLancamentos(paginationLanc.page)
-    } catch {
-      toast.error('Erro ao excluir.')
+    } catch (err) {
+      toast.error(err?.response?.data?.error || err?.response?.data?.message || 'Erro ao excluir.')
     }
   }
 
@@ -464,9 +482,16 @@ export default function FinanceiroPage() {
       >
         <div className="flex items-start gap-3">
           <AlertTriangle size={22} className="text-red-500 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-gray-700">
-            Tem certeza que deseja excluir o lançamento <strong>{deleteModal?.descricao}</strong>?
-          </p>
+          <div className="text-sm text-gray-700 space-y-1">
+            <p>
+              Tem certeza que deseja excluir o lançamento <strong>{deleteModal?.descricao}</strong>?
+            </p>
+            {deleteModal?.hospedagemId && (
+              <p className="text-xs text-amber-700">
+                Este lançamento foi gerado automaticamente por um check-out de hospedagem.
+              </p>
+            )}
+          </div>
         </div>
       </Modal>
     </div>

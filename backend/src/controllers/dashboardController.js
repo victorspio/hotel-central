@@ -76,10 +76,12 @@ const getDashboard = async (req, res, next) => {
           ],
         },
         select: { dataEntrada: true, dataSaida: true, status: true, quartoId: true },
+        take: 500,
       }),
       prisma.lancamentoFinanceiro.findMany({
         where: { data: { gte: dozeAtras } },
         select: { tipo: true, valor: true, data: true },
+        take: 2000,
       }),
     ]);
 

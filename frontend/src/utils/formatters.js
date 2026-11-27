@@ -77,15 +77,35 @@ export function parseBRDate(str) {
   }
 }
 
+function toCalendarDateStr(value) {
+  if (!value) return null
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return value.trim()
+  }
+  const d = typeof value === 'string' ? parseISO(value) : value
+  if (!isValid(d)) return null
+  if (
+    d.getUTCHours() === 0 &&
+    d.getUTCMinutes() === 0 &&
+    d.getUTCSeconds() === 0 &&
+    d.getUTCMilliseconds() === 0
+  ) {
+    return d.toISOString().slice(0, 10)
+  }
+  return format(d, 'yyyy-MM-dd')
+}
+
 /**
- * Calculate the number of days between two dates
+ * Calculate the number of daily stays (diárias) by calendar days between two dates.
+ * Entering today and leaving tomorrow counts as 1 diária (minimum 1).
  */
 export function calcDias(dataEntrada, dataSaida) {
   if (!dataEntrada || !dataSaida) return 0
   try {
-    const entrada = typeof dataEntrada === 'string' ? parseISO(dataEntrada) : dataEntrada
-    const saida = typeof dataSaida === 'string' ? parseISO(dataSaida) : dataSaida
-    const diff = differenceInDays(saida, entrada)
+    const startStr = toCalendarDateStr(dataEntrada)
+    const endStr = toCalendarDateStr(dataSaida)
+    if (!startStr || !endStr) return 1
+    const diff = differenceInDays(parseISO(endStr), parseISO(startStr))
     return diff > 0 ? diff : 1
   } catch {
     return 1

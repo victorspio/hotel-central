@@ -2,6 +2,47 @@ const prisma = require('../lib/prisma');
 const { getDiariaTarifa } = require('./tarifasController');
 
 /**
+ * Parses a date-only string (YYYY-MM-DD) at 12:00 UTC so it maps to the same
+ * calendar date in both UTC and Brazil (UTC-3), avoiding off-by-one day shifts.
+ */
+function parseStayDate(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    return new Date(`${value.trim()}T12:00:00.000Z`);
+  }
+  return new Date(value);
+}
+
+/**
+ * Extracts YYYY-MM-DD in America/Sao_Paulo, preserving legacy date-only values
+ * stored at exact midnight UTC (00:00:00.000Z).
+ */
+function toCalendarDateString(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (
+    d.getUTCHours() === 0 &&
+    d.getUTCMinutes() === 0 &&
+    d.getUTCSeconds() === 0 &&
+    d.getUTCMilliseconds() === 0
+  ) {
+    return d.toISOString().slice(0, 10);
+  }
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
+}
+
+/**
+ * Calculates hotel daily stays (diárias) by calendar days between check-in and check-out.
+ * Entering today and leaving tomorrow counts as 1 diária (minimum 1).
+ */
+function calcDiarias(dataEntrada, dataSaida) {
+  const startStr = toCalendarDateString(dataEntrada);
+  const endStr = toCalendarDateString(dataSaida);
+  const startMs = Date.parse(`${startStr}T00:00:00.000Z`);
+  const endMs = Date.parse(`${endStr}T00:00:00.000Z`);
+  const diffDays = Math.round((endMs - startMs) / 86400000);
+  return Math.max(1, diffDays);
+}
+
+/**
  * Determines the tariff type based on quarto properties.
  */
 function getTipoTarifa(quarto) {
@@ -87,7 +128,10 @@ const buscar = async (req, res, next) => {
         hospedagem._valorPorPessoa = diariaTotal;
         hospedagem._diasProvisorio = 1;
       } else {
-        const dias = Math.max(1, Math.ceil((agora - hospedagem.dataEntrada) / 86400000));
+        const hojeStr = toCalendarDateString(agora);
+        const prevStr = toCalendarDateString(hospedagem.previsaoSaida);
+        const dataRef = hojeStr > prevStr ? agora : hospedagem.previsaoSaida;
+        const dias = calcDiarias(hospedagem.dataEntrada, dataRef);
         // Busca tarifa para cálculo provisório considerando o tipo da hospedagem e o prédio (Hotel ou Anexo)
         const tipoTarifa = hospedagem.tipoTarifa || getTipoTarifa(hospedagem.quarto);
         const predio = hospedagem.quarto?.predio || 'CENTRAL';
@@ -124,26 +168,28 @@ const criar = async (req, res, next) => {
       return res.status(400).json({ error: 'clienteId, quartoId, dataEntrada e previsaoSaida são obrigatórios' });
     }
 
-    // Validate quarto
-    const quarto = await prisma.quarto.findUnique({ where: { id: Number(quartoId) } });
+    const dataEntradaParsed = parseStayDate(dataEntrada);
+    const previsaoSaidaParsed = parseStayDate(previsaoSaida);
+
+    // Validate quarto, cliente and date conflicts in parallel
+    const [quarto, cliente, conflito] = await Promise.all([
+      prisma.quarto.findUnique({ where: { id: Number(quartoId) } }),
+      prisma.cliente.findUnique({ where: { id: Number(clienteId) } }),
+      prisma.hospedagem.findFirst({
+        where: {
+          quartoId: Number(quartoId),
+          status: 'ATIVA',
+          dataEntrada: { lte: previsaoSaidaParsed },
+          previsaoSaida: { gte: dataEntradaParsed },
+        },
+      }),
+    ]);
+
     if (!quarto) return res.status(404).json({ error: 'Quarto não encontrado' });
     if (quarto.status !== 'LIVRE') {
       return res.status(409).json({ error: `Quarto não está livre. Status atual: ${quarto.status}` });
     }
-
-    // Validate cliente
-    const cliente = await prisma.cliente.findUnique({ where: { id: Number(clienteId) } });
     if (!cliente || !cliente.ativo) return res.status(404).json({ error: 'Cliente não encontrado ou inativo' });
-
-    // Check date conflicts
-    const conflito = await prisma.hospedagem.findFirst({
-      where: {
-        quartoId: Number(quartoId),
-        status: 'ATIVA',
-        dataEntrada: { lte: new Date(previsaoSaida) },
-        previsaoSaida: { gte: new Date(dataEntrada) },
-      },
-    });
     if (conflito) {
       return res.status(409).json({ error: 'Quarto já possui reserva no período informado' });
     }
@@ -189,8 +235,8 @@ const criar = async (req, res, next) => {
         data: {
           clienteId: Number(clienteId),
           quartoId: Number(quartoId),
-          dataEntrada: new Date(dataEntrada),
-          previsaoSaida: new Date(previsaoSaida),
+          dataEntrada: dataEntradaParsed,
+          previsaoSaida: previsaoSaidaParsed,
           numHospedes: Number(numHospedes) || 1,
           tipo: tipoHospedagem,
           temArCondicionado: arCondicionado,
@@ -233,7 +279,7 @@ const atualizar = async (req, res, next) => {
     const updated = await prisma.hospedagem.update({
       where: { id: Number(id) },
       data: {
-        previsaoSaida: previsaoSaida ? new Date(previsaoSaida) : undefined,
+        previsaoSaida: previsaoSaida ? parseStayDate(previsaoSaida) : undefined,
         numHospedes: numHospedes !== undefined ? Number(numHospedes) : undefined,
         observacoes,
       },
@@ -276,7 +322,7 @@ const checkout = async (req, res, next) => {
       totalDiarias = diariaTotal;
       dias = 1;
     } else {
-      dias = Math.max(1, Math.ceil((dataSaida - hospedagem.dataEntrada) / 86400000));
+      dias = calcDiarias(hospedagem.dataEntrada, dataSaida);
       const tipoTarifa = hospedagem.tipoTarifa || getTipoTarifa(hospedagem.quarto);
       const predio = hospedagem.quarto?.predio || 'CENTRAL';
       const tarifa = await prisma.tarifaQuarto.findFirst({ where: { tipo: tipoTarifa, predio } });

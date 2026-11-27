@@ -123,12 +123,18 @@ function ClienteForm({ form, onChange, onSubmit }) {
   )
 }
 
+const CLIENTES_CACHE_KEY = 'hotel_cache_clientes'
+
 export default function ClientesPage() {
   const { isAdmin } = useAuth()
-  const [list, setList] = useState([])
-  const [loading, setLoading] = useState(true)
+  const [list, setList] = useState(() => {
+    try { const c = sessionStorage.getItem(CLIENTES_CACHE_KEY); return c ? JSON.parse(c).data : [] } catch { return [] }
+  })
+  const [loading, setLoading] = useState(() => !sessionStorage.getItem(CLIENTES_CACHE_KEY))
   const [search, setSearch] = useState('')
-  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 })
+  const [pagination, setPagination] = useState(() => {
+    try { const c = sessionStorage.getItem(CLIENTES_CACHE_KEY); return c ? JSON.parse(c).pagination : { page: 1, limit: 15, total: 0, totalPages: 1 } } catch { return { page: 1, limit: 15, total: 0, totalPages: 1 } }
+  })
   
   // Modais
   const [modalOpen, setModalOpen] = useState(false)
@@ -145,20 +151,25 @@ export default function ClientesPage() {
 
   const debounceRef = useRef(null)
 
-  const fetchList = useCallback(async (page = 1, q = search) => {
-    setLoading(true)
+  const fetchList = useCallback(async (page = 1, q = search, isBackground = false) => {
+    if (!isBackground) setLoading(true)
     try {
       const params = { page, limit: 15 }
       if (q) params.search = q
       const res = await clientesApi.list(params)
       const d = res.data
-      setList(d.data || d.clientes || [])
-      setPagination({
+      const newList = d.data || d.clientes || []
+      const newPag = {
         page: d.page || d.pagination?.page || page,
         limit: d.limit || d.pagination?.limit || 15,
         total: d.total ?? d.pagination?.total ?? 0,
         totalPages: d.totalPages || d.pagination?.totalPages || 1
-      })
+      }
+      setList(newList)
+      setPagination(newPag)
+      if (!q && page === 1) {
+        try { sessionStorage.setItem(CLIENTES_CACHE_KEY, JSON.stringify({ data: newList, pagination: newPag })) } catch {}
+      }
     } catch {
       toast.error('Erro ao carregar clientes.')
     } finally {
@@ -167,7 +178,8 @@ export default function ClientesPage() {
   }, [search])
 
   useEffect(() => {
-    fetchList(1)
+    const hasCache = !!sessionStorage.getItem(CLIENTES_CACHE_KEY)
+    fetchList(1, '', hasCache)
   }, [])
 
   const handleSearch = (val) => {
