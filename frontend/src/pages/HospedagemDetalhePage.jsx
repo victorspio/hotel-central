@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ArrowLeft, Plus, Trash2, CreditCard, AlertTriangle, Printer } from 'lucide-react'
 import { hospedagens as hospedagensApi } from '../services/api'
 import { formatDate, formatDateTime, formatCurrency, calcDias } from '../utils/formatters'
@@ -48,8 +48,19 @@ function InfoCard({ label, value, sub }) {
 export default function HospedagemDetalhePage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [hosp, setHosp] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const location = useLocation()
+  const [hosp, setHosp] = useState(() => {
+    if (location.state?.initialHosp && String(location.state.initialHosp.id) === String(id)) {
+      return location.state.initialHosp
+    }
+    try {
+      const c = sessionStorage.getItem(`hotel_cache_hospedagem_${id}`)
+      return c ? JSON.parse(c) : null
+    } catch {
+      return null
+    }
+  })
+  const [loading, setLoading] = useState(() => !hosp)
   const [addConsumoOpen, setAddConsumoOpen] = useState(false)
   const [checkoutOpen, setCheckoutOpen] = useState(false)
   const [consumoForm, setConsumoForm] = useState(emptyConsumo)
@@ -58,10 +69,13 @@ export default function HospedagemDetalhePage() {
   const [savingCheckout, setSavingCheckout] = useState(false)
   const [deletingConsumo, setDeletingConsumo] = useState(null)
 
-  const fetchHosp = useCallback(async () => {
+  const fetchHosp = useCallback(async (isBackground = false) => {
+    if (!isBackground) setLoading(true)
     try {
       const res = await hospedagensApi.getOne(id)
-      setHosp(res.data?.hospedagem || res.data)
+      const data = res.data?.hospedagem || res.data
+      setHosp(data)
+      try { sessionStorage.setItem(`hotel_cache_hospedagem_${id}`, JSON.stringify(data)) } catch {}
     } catch {
       toast.error('Erro ao carregar hospedagem.')
     } finally {
@@ -69,7 +83,7 @@ export default function HospedagemDetalhePage() {
     }
   }, [id])
 
-  useEffect(() => { fetchHosp() }, [fetchHosp])
+  useEffect(() => { fetchHosp(Boolean(hosp)) }, [fetchHosp])
 
   const consumos = hosp?.consumosExtras || hosp?.consumos || []
   const dias = hosp?._diasProvisorio || calcDias(hosp?.dataEntrada, hosp?.dataSaida || hosp?.previsaoSaida)

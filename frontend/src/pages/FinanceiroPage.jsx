@@ -110,7 +110,11 @@ export default function FinanceiroPage() {
     }
   }, [filtersLanc, tab])
 
-  const openCreate = () => { setEditLanc(null); setLancForm(emptyLancamento); setLancModal(true) }
+  const openCreate = () => {
+    setEditLanc(null)
+    setLancForm({ ...emptyLancamento, data: format(new Date(), 'yyyy-MM-dd') })
+    setLancModal(true)
+  }
   const openEdit = (l) => {
     setEditLanc(l)
     setLancForm({
@@ -131,12 +135,18 @@ export default function FinanceiroPage() {
       if (editLanc) {
         await financeiroApi.updateLancamento(editLanc.id, payload)
         toast.success('Lançamento atualizado!')
+        setLancModal(false)
+        fetchLancamentos(paginationLanc.page)
       } else {
         await financeiroApi.createLancamento(payload)
         toast.success('Lançamento criado!')
+        setLancModal(false)
+        fetchLancamentos(1)
       }
-      setLancModal(false)
-      fetchLancamentos(paginationLanc.page)
+      try {
+        sessionStorage.removeItem(FINANCEIRO_CACHE_KEY)
+        sessionStorage.removeItem('hotel_cache_dashboard')
+      } catch {}
     } catch (err) {
       toast.error(err?.response?.data?.error || err?.response?.data?.message || 'Erro ao salvar.')
     } finally {

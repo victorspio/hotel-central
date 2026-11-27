@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react'
+import React, { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
@@ -101,6 +101,16 @@ function AppRoutes() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const handleWheel = () => {
+      if (document.activeElement?.type === 'number') {
+        document.activeElement.blur()
+      }
+    }
+    document.addEventListener('wheel', handleWheel, { capture: true, passive: true })
+    return () => document.removeEventListener('wheel', handleWheel, { capture: true })
+  }, [])
+
   return (
     <BrowserRouter>
       <AuthProvider>

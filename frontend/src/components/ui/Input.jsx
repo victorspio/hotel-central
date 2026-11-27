@@ -34,6 +34,10 @@ const Input = forwardRef(function Input(
           ref={ref}
           id={inputId}
           type={effectiveType}
+          onWheel={(e) => {
+            if (effectiveType === 'number') e.currentTarget.blur()
+            props.onWheel?.(e)
+          }}
           className={[
             'w-full rounded-lg border px-3 py-2 text-sm text-gray-900 placeholder-gray-400',
             'focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent',

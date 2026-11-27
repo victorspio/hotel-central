@@ -18,8 +18,21 @@ export function formatCurrency(value) {
 export function formatDate(date) {
   if (!date) return '-'
   try {
+    if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date.trim())) {
+      const [y, m, day] = date.trim().split('-')
+      return `${day}/${m}/${y}`
+    }
     const d = typeof date === 'string' ? parseISO(date) : date
     if (!isValid(d)) return '-'
+    if (
+      d.getUTCHours() === 0 &&
+      d.getUTCMinutes() === 0 &&
+      d.getUTCSeconds() === 0 &&
+      d.getUTCMilliseconds() === 0
+    ) {
+      const [y, m, day] = d.toISOString().slice(0, 10).split('-')
+      return `${day}/${m}/${y}`
+    }
     return format(d, 'dd/MM/yyyy', { locale: ptBR })
   } catch {
     return '-'

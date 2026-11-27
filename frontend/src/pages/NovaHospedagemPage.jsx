@@ -218,8 +218,14 @@ export default function NovaHospedagemPage() {
         observacoes: form.observacoes
       })
       const created = res.data?.hospedagem || res.data
+      try {
+        sessionStorage.removeItem('hotel_cache_hospedagens')
+        sessionStorage.removeItem('hotel_cache_dashboard')
+        sessionStorage.removeItem('hotel_cache_quartos')
+        sessionStorage.setItem(`hotel_cache_hospedagem_${created.id}`, JSON.stringify(created))
+      } catch {}
       toast.success('Check-in realizado com sucesso!')
-      navigate(`/hospedagens/${created.id}`)
+      navigate(`/hospedagens/${created.id}`, { state: { initialHosp: created } })
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Erro ao realizar check-in.')
     } finally {

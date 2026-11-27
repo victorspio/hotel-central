@@ -103,15 +103,18 @@ const buscar = async (req, res, next) => {
   try {
     const { id } = req.params;
 
-    const hospedagem = await prisma.hospedagem.findUnique({
-      where: { id: Number(id) },
-      include: {
-        cliente: true,
-        quarto: true,
-        consumosExtras: { orderBy: { data: 'desc' } },
-        lancamento: true,
-      },
-    });
+    const [hospedagem, todasTarifas] = await Promise.all([
+      prisma.hospedagem.findUnique({
+        where: { id: Number(id) },
+        include: {
+          cliente: true,
+          quarto: true,
+          consumosExtras: { orderBy: { data: 'desc' } },
+          lancamento: true,
+        },
+      }),
+      prisma.tarifaQuarto.findMany(),
+    ]);
 
     if (!hospedagem) {
       return res.status(404).json({ error: 'Hospedagem não encontrada' });
@@ -135,7 +138,7 @@ const buscar = async (req, res, next) => {
         // Busca tarifa para cálculo provisório considerando o tipo da hospedagem e o prédio (Hotel ou Anexo)
         const tipoTarifa = hospedagem.tipoTarifa || getTipoTarifa(hospedagem.quarto);
         const predio = hospedagem.quarto?.predio || 'CENTRAL';
-        const tarifa = await prisma.tarifaQuarto.findFirst({ where: { tipo: tipoTarifa, predio } });
+        const tarifa = todasTarifas.find(t => t.tipo === tipoTarifa && t.predio === predio) || null;
         const diariaTotal = getDiariaTarifa(tarifa, hospedagem.numHospedes, hospedagem.valorDiariaPessoa || (hospedagem.quarto?.valorDiaria ? hospedagem.quarto.valorDiaria / hospedagem.numHospedes : 0));
         const valorPorPessoa = diariaTotal / (hospedagem.numHospedes || 1);
         hospedagem._totalProvisorio = dias * diariaTotal + totalConsumos;
@@ -171,29 +174,6 @@ const criar = async (req, res, next) => {
     const dataEntradaParsed = parseStayDate(dataEntrada);
     const previsaoSaidaParsed = parseStayDate(previsaoSaida);
 
-    // Validate quarto, cliente and date conflicts in parallel
-    const [quarto, cliente, conflito] = await Promise.all([
-      prisma.quarto.findUnique({ where: { id: Number(quartoId) } }),
-      prisma.cliente.findUnique({ where: { id: Number(clienteId) } }),
-      prisma.hospedagem.findFirst({
-        where: {
-          quartoId: Number(quartoId),
-          status: 'ATIVA',
-          dataEntrada: { lte: previsaoSaidaParsed },
-          previsaoSaida: { gte: dataEntradaParsed },
-        },
-      }),
-    ]);
-
-    if (!quarto) return res.status(404).json({ error: 'Quarto não encontrado' });
-    if (quarto.status !== 'LIVRE') {
-      return res.status(409).json({ error: `Quarto não está livre. Status atual: ${quarto.status}` });
-    }
-    if (!cliente || !cliente.ativo) return res.status(404).json({ error: 'Cliente não encontrado ou inativo' });
-    if (conflito) {
-      return res.status(409).json({ error: 'Quarto já possui reserva no período informado' });
-    }
-
     const tipoUpper = String(tipo || '').toUpperCase();
     const tipoHospedagem = ['SIMPLES', 'COMPLETO', 'SUITE_PREMIUM', 'ESQUEMA'].includes(tipoUpper) ? tipoUpper : 'SIMPLES';
     const arCondicionado = tipoHospedagem === 'SIMPLES' ? Boolean(temArCondicionado) : false;
@@ -205,11 +185,33 @@ const criar = async (req, res, next) => {
       else if (tipoHospedagem === 'COMPLETO') tipoTarifa = 'COMPLETO';
       else tipoTarifa = arCondicionado ? 'SIMPLES_COM_AR' : 'SIMPLES_SEM_AR';
     }
-    const predio = quarto.predio || 'CENTRAL';
 
-    const tarifa = await prisma.tarifaQuarto.findFirst({
-      where: { tipo: tipoTarifa, predio }
-    });
+    // Validate quarto, cliente, date conflicts, and fetch tarifas in a single parallel round-trip
+    const [quarto, cliente, conflito, tarifas] = await Promise.all([
+      prisma.quarto.findUnique({ where: { id: Number(quartoId) } }),
+      prisma.cliente.findUnique({ where: { id: Number(clienteId) } }),
+      prisma.hospedagem.findFirst({
+        where: {
+          quartoId: Number(quartoId),
+          status: 'ATIVA',
+          dataEntrada: { lte: previsaoSaidaParsed },
+          previsaoSaida: { gte: dataEntradaParsed },
+        },
+      }),
+      prisma.tarifaQuarto.findMany({ where: { tipo: tipoTarifa } }),
+    ]);
+
+    if (!quarto) return res.status(404).json({ error: 'Quarto não encontrado' });
+    if (quarto.status !== 'LIVRE') {
+      return res.status(409).json({ error: `Quarto não está livre. Status atual: ${quarto.status}` });
+    }
+    if (!cliente || !cliente.ativo) return res.status(404).json({ error: 'Cliente não encontrado ou inativo' });
+    if (conflito) {
+      return res.status(409).json({ error: 'Quarto já possui reserva no período informado' });
+    }
+
+    const predio = quarto.predio || 'CENTRAL';
+    const tarifa = tarifas.find(t => t.predio === predio) || null;
 
     let diariaTotal;
     let valorDiariaPessoa;
@@ -230,8 +232,9 @@ const criar = async (req, res, next) => {
       valorDiariaPessoa = diariaTotal / (Number(numHospedes) || 1);
     }
 
-    const hospedagem = await prisma.$transaction(async (tx) => {
-      const h = await tx.hospedagem.create({
+    // Batch transaction executes both writes in a single DB round-trip
+    const [h] = await prisma.$transaction([
+      prisma.hospedagem.create({
         data: {
           clienteId: Number(clienteId),
           quartoId: Number(quartoId),
@@ -245,19 +248,25 @@ const criar = async (req, res, next) => {
           observacoes,
           status: 'ATIVA',
         },
-        include: {
-          cliente: { select: { id: true, nome: true } },
-          quarto: { select: { id: true, numero: true, predio: true, tipo: true, temArCondicionado: true, valorDiaria: true } },
-        },
-      });
-
-      await tx.quarto.update({
+      }),
+      prisma.quarto.update({
         where: { id: Number(quartoId) },
         data: { status: 'OCUPADO' },
-      });
+      }),
+    ]);
 
-      return h;
-    });
+    const dias = tipoHospedagem === 'ESQUEMA' ? 1 : calcDiarias(dataEntradaParsed, previsaoSaidaParsed);
+    const hospedagem = {
+      ...h,
+      cliente: { id: cliente.id, nome: cliente.nome, cpf: cliente.cpf, telefone: cliente.telefone },
+      quarto: { ...quarto, status: 'OCUPADO' },
+      consumosExtras: [],
+      totalConsumos: 0,
+      _diasProvisorio: dias,
+      _valorDiaria: diariaTotal,
+      _valorPorPessoa: valorDiariaPessoa,
+      _totalProvisorio: dias * diariaTotal,
+    };
 
     res.status(201).json(hospedagem);
   } catch (err) {

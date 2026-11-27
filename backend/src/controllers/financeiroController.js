@@ -1,5 +1,23 @@
 const prisma = require('../lib/prisma');
 
+/**
+ * Parses a date-only string (YYYY-MM-DD) safely for Brazil (America/Sao_Paulo).
+ * If it matches today's calendar date in Sao Paulo, uses the current timestamp
+ * so newly created entries sort at the top of today's list. Otherwise stores
+ * at 12:00 UTC to avoid timezone off-by-one shifts.
+ */
+function parseLancamentoDate(value) {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) {
+    const trimmed = value.trim();
+    const todaySP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    if (trimmed === todaySP) {
+      return new Date();
+    }
+    return new Date(`${trimmed}T12:00:00.000Z`);
+  }
+  return new Date(value);
+}
+
 const listar = async (req, res, next) => {
   try {
     const { tipo, categoria, status, dataInicio, dataFim, formaPagamento, page = 1, limit = 20 } = req.query;
@@ -21,7 +39,7 @@ const listar = async (req, res, next) => {
         where,
         skip,
         take: Number(limit),
-        orderBy: { data: 'desc' },
+        orderBy: [{ data: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
         include: {
           hospedagem: {
             select: { id: true, cliente: { select: { nome: true } } },
@@ -79,7 +97,7 @@ const criar = async (req, res, next) => {
         categoria,
         descricao,
         valor: Number(valor),
-        data: new Date(data),
+        data: parseLancamentoDate(data),
         formaPagamento: formaPagamento || null,
         status: status || 'PENDENTE',
         observacoes,
@@ -108,7 +126,7 @@ const atualizar = async (req, res, next) => {
         categoria,
         descricao,
         valor: valor !== undefined ? Number(valor) : undefined,
-        data: data ? new Date(data) : undefined,
+        data: data ? parseLancamentoDate(data) : undefined,
         formaPagamento,
         status,
         observacoes,

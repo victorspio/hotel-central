@@ -1,6 +1,10 @@
 const jwt = require('jsonwebtoken');
 const prisma = require('../lib/prisma');
 
+// Short-lived in-memory user cache to avoid a DB round-trip on every request
+const USER_CACHE_TTL_MS = 60 * 1000;
+const userCache = new Map();
+
 /**
  * Middleware: Verifica JWT e popula req.user
  */
@@ -20,10 +24,20 @@ async function authenticate(req, res, next) {
       return res.status(401).json({ error: 'Token inválido ou expirado' });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: decoded.id },
-      select: { id: true, nome: true, email: true, perfil: true, ativo: true },
-    });
+    const now = Date.now();
+    const cached = userCache.get(decoded.id);
+    let user;
+    if (cached && cached.expiresAt > now) {
+      user = cached.user;
+    } else {
+      user = await prisma.user.findUnique({
+        where: { id: decoded.id },
+        select: { id: true, nome: true, email: true, perfil: true, ativo: true },
+      });
+      if (user) {
+        userCache.set(decoded.id, { user, expiresAt: now + USER_CACHE_TTL_MS });
+      }
+    }
 
     if (!user || !user.ativo) {
       return res.status(401).json({ error: 'Usuário não encontrado ou inativo' });
